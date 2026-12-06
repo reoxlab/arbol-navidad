@@ -1,0 +1,4 @@
+numpy>=1.24
+Pillow>=9.2
+Pygments>=2.14
+pytest>=7.2
