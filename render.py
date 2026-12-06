@@ -177,12 +177,12 @@ def fondo():
     return Image.fromarray(pixeles.astype(np.uint8))
 
 
-@lru_cache
-def simbolo():
-    """Devuelve el símbolo de marca en RGBA ajustado al tamaño de la tarjeta."""
-    imagen = Image.open(RAIZ / "assets" / "simbolo.png").convert("RGBA")
-    imagen.thumbnail((245, 245), Image.Resampling.LANCZOS)
-    return imagen
+def onda(d, x, y, ancho, amplitud):
+    """Dibuja el símbolo v6 (onda) en dorado: una senoide de ancho píxeles,
+    con centro vertical y y amplitud en píxeles."""
+    puntos = [(x + i, y + amplitud * np.sin(4 * np.pi * i / ancho))
+              for i in range(ancho + 1)]
+    d.line(puntos, fill=ORO, width=7)
 
 
 def fotograma(t):
@@ -193,9 +193,7 @@ def fotograma(t):
     if t >= 41:
         lienzo.rounded_rectangle((56, 405, 1024, 1480), radius=46, fill=VINO,
                                  outline=ORO, width=3)
-        marca = simbolo()
-        lienzo.ellipse((365, 495, 715, 845), fill=ORO)
-        imagen.paste(marca, ((ANCHO - marca.width) // 2, 550), marca)
+        onda(lienzo, 390, 670, 300, 61)
         for y, texto, tamano, color in [(912, "Ciencia y tecnología", 70, MARFIL),
                                         (1010, "sin humo", 80, MARFIL),
                                         (1220, "Suscríbete · @reoxlab", 42, ORO)]:
