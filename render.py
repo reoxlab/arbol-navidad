@@ -1,4 +1,4 @@
-"""Compone el vídeo vertical con Pillow y lo codifica con FFmpeg."""
+"""Compone el vídeo vertical 9:16 v1.1.0 con Pillow y lo codifica con FFmpeg."""
 
 import argparse
 from functools import lru_cache
@@ -17,11 +17,12 @@ from arbol import (COPOS, FOCAL, PERIODO, adornos, brillo, construir_arbol, matr
                    nieve, preparar_nieve, proyectar, tronco)
 
 RAIZ = Path(__file__).resolve().parent
-SALIDA = RAIZ / "arbol-navidad-v100-9x16.mp4"
+SALIDA = RAIZ / "arbol-navidad-9x16-v110.mp4"
+RUTA_LOGO = RAIZ / "assets" / "logo-v2.png"
 ANCHO, ALTO = 1080, 1920
 FPS, DURACION = 30, 45
 CARBON, VINO, ORO = "#131315", "#80001E", "#CCA757"
-MARFIL, GRIS = "#FFF6E8", "#B5ABB3"
+MARFIL, GRIS, BLANCO = "#FFF6E8", "#B5ABB3", "#FFFFFF"
 PUNTOS = construir_arbol()
 TRONCO = tronco()
 INDICES, COLORES, FRECUENCIAS, FASES = adornos()
@@ -31,107 +32,164 @@ COORDENADAS = np.vstack((PUNTOS, TRONCO))
 
 @lru_cache
 def fuente(tamano, mono=False, peso="Bold"):
-    """Devuelve una fuente de tamaño en píxeles, monoespaciada o Montserrat con el peso indicado."""
+    """Devuelve una fuente de tamaño en píxeles, monoespaciada o sans con el peso indicado."""
     if mono:
-        return ImageFont.truetype("DejaVuSansMono.ttf", tamano)
-    ruta = subprocess.check_output(
-        ["fc-match", "-f", "%{file}", "Montserrat"], text=True).strip()
-    letra = ImageFont.truetype(ruta, tamano)
-    letra.set_variation_by_name(peso)
-    return letra
+        nombre = "DejaVuSansMono-Bold.ttf" if peso == "Bold" else "DejaVuSansMono.ttf"
+        return ImageFont.truetype(nombre, tamano)
+    try:
+        familia = subprocess.check_output(
+            ["fc-match", "-f", "%{family}\n%{file}", "Montserrat"], text=True).splitlines()
+        if len(familia) >= 2 and "Montserrat" in familia[0]:
+            letra = ImageFont.truetype(familia[1], tamano)
+            letra.set_variation_by_name(peso)
+            return letra
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    nombre = "DejaVuSans-Bold.ttf" if peso == "Bold" else "DejaVuSans.ttf"
+    return ImageFont.truetype(nombre, tamano)
 
 
-def rotulo(lienzo, x, y, mensaje, tamano, color=MARFIL, mono=False):
-    """Dibuja mensaje con anclaje superior izquierdo en x, y y tamaño en píxeles."""
-    lienzo.text((x, y), mensaje, font=fuente(tamano, mono), fill=color, anchor="lt")
+def rotulo(lienzo, x, y, mensaje, tamano, color=MARFIL, mono=False, peso="Bold"):
+    """Dibuja mensaje con anclaje superior ascendente izquierdo en x, y y tamaño en píxeles."""
+    lienzo.text((x, y), mensaje, font=fuente(tamano, mono, peso), fill=color, anchor="la")
+
+
+def rotulo_centrado(lienzo, cx, y, mensaje, tamano, color=MARFIL, mono=False, peso="Bold"):
+    """Dibuja mensaje centrado horizontalmente en cx con anclaje ascendente en y."""
+    letra = fuente(tamano, mono, peso)
+    lienzo.text((cx - letra.getlength(mensaje) / 2, y), mensaje, font=letra, fill=color, anchor="la")
 
 
 @lru_cache
-def codigo():
-    """Devuelve líneas de arbol.py segmentadas por color de sintaxis, con su número inicial.
+def logo_v2(tamano):
+    """Carga el logo v2 de circuito dorado y recorta su fondo oscuro por canal verde."""
+    imagen = Image.open(RUTA_LOGO).convert("RGB").crop((270, 260, 1340, 1340))
+    imagen = imagen.resize((tamano, tamano), Image.Resampling.LANCZOS)
+    datos = np.array(imagen)
+    alfa = np.clip((datos[:, :, 1].astype(np.float32) - 25.0) / 38.0, 0.0, 1.0)
+    rgba = np.dstack((datos, (alfa * 255).astype(np.uint8)))
+    return Image.fromarray(rgba, mode="RGBA")
 
-    Se muestra desde la matriz hasta la construcción del cono para mantener la lectura en móvil.
-    """
+
+def cabecera(imagen, lienzo):
+    """Dibuja las capas fijas superiores: logo v2 + REOX LAB y pastilla Simulado con Python."""
+    lienzo.rounded_rectangle((56, 52, 124, 120), radius=16, fill="#240812",
+                             outline=ORO, width=2)
+    marca = logo_v2(54)
+    imagen.paste(marca, (63, 59), marca)
+    rotulo(lienzo, 138, 68, "REOX LAB", 34, ORO)
+    rotulo(lienzo, 348, 72, "/   NAVIDAD", 26, GRIS, mono=True)
+    lienzo.rounded_rectangle((56, 136, 404, 186), radius=25, fill="#201B22",
+                             outline=ORO, width=2)
+    rotulo_centrado(lienzo, 230, 148, "Simulado con Python", 22, MARFIL, peso="Regular")
+
+
+def _extraer_bloque(lineas, firma):
+    """Extrae la firma y las líneas de código real de una función sin docstring ni vacías."""
+    inicio = lineas.index(firma)
+    bloque = [lineas[inicio]]
+    en_docstring = False
+    for linea in lineas[inicio + 1:]:
+        if linea and not linea.startswith(" "):
+            break
+        limpia = linea.strip()
+        if not limpia:
+            continue
+        if limpia.startswith('"""'):
+            if limpia.count('"""') >= 2 and len(limpia) > 3:
+                continue
+            en_docstring = not en_docstring
+            continue
+        if en_docstring:
+            continue
+        bloque.append(linea)
+    return bloque
+
+
+@lru_cache
+def codigo_nucleo():
+    """Devuelve las líneas clave reales de arbol.py segmentadas por color de sintaxis."""
     lineas = (RAIZ / "arbol.py").read_text().splitlines()
-    inicio = lineas.index("def matriz_y(theta):")
-    fin = lineas.index("def proyectar(puntos, focal=FOCAL):")
+    fragmento = (
+        _extraer_bloque(lineas, "def matriz_y(theta):")
+        + _extraer_bloque(lineas, "def proyectar(puntos, focal=FOCAL):")
+    )
     estilo = get_style_by_name("monokai")
     filas = [[]]
-    for token, valor in lex("\n".join(lineas[inicio:fin]).replace("    ", "  "), PythonLexer()):
+    codigo_texto = "\n".join(fragmento).replace("    ", "  ")
+    for token, valor in lex(codigo_texto, PythonLexer()):
         color = estilo.style_for_token(token)["color"]
         for indice, parte in enumerate(valor.split("\n")):
             if indice:
                 filas.append([])
             if parte:
                 filas[-1].append((parte, "#" + color if color else MARFIL))
-    return inicio + 1, filas[:-1]
+    return filas[:-1] if filas and not filas[-1] else filas
 
 
-def editor(lienzo, t):
-    """Dibuja el editor con el código real que se escribe a tiempo t en segundos."""
-    lienzo.rounded_rectangle((48, 416, 1032, 1584), radius=30, fill="#202222",
-                             outline="#4B4146", width=2)
-    lienzo.rounded_rectangle((48, 416, 1032, 510), radius=30, fill="#38242B")
-    lienzo.rectangle((48, 465, 1032, 510), fill="#38242B")
-    rotulo(lienzo, 78, 448, "arbol.py", 34, ORO, True)
-    primero, filas = codigo()
-    avance = min(len(filas) - 1, (t - 3.1) * 4.8)
-    renglon = int(avance)
-    mono = fuente(21, True)
-    for i in range(max(0, renglon - 16), renglon + 1):
-        y = 548 + (i - max(0, renglon - 16)) * 57
-        rotulo(lienzo, 77, y, f"{primero + i:02d}", 21, GRIS, True)
-        x = 124
-        caracteres = sum(len(parte) for parte, _ in filas[i])
-        restantes = int(caracteres * (avance - renglon)) if i == renglon else caracteres
-        if avance == len(filas) - 1:
-            restantes = caracteres
-        for parte, color in filas[i]:
-            tramo = parte[:restantes]
-            if tramo:
-                rotulo(lienzo, x, y, tramo, 21, color, True)
-                x += mono.getlength(tramo)
-            restantes -= len(tramo)
-            if restantes <= 0:
-                break
-        if i == renglon and int(t * 3) % 2 == 0:
-            lienzo.rectangle((x, y, x + 7, y + 23), fill=ORO)
-    rotulo(lienzo, 70, 1660, "asin convierte la columna en ángulo" if t < 7 else
-           "Nosotros rotamos de verdad", 40)
-    rotulo(lienzo, 70, 1730, "El truco del reel de @pycodeai" if t < 7 else
-           "Matriz de rotación Ry(θ)", 33, ORO)
+def panel_nucleo_tecnico(imagen):
+    """Dibuja sobre la simulación el fragmento fijo de 6 líneas reales de arbol.py."""
+    capa = Image.new("RGBA", imagen.size, (0, 0, 0, 0))
+    dibujo = ImageDraw.Draw(capa)
+    dibujo.rounded_rectangle((42, 690, 1038, 1140), radius=28, fill=(22, 22, 26, 235),
+                             outline=(204, 167, 87, 230), width=3)
+    dibujo.rounded_rectangle((42, 690, 1038, 756), radius=28, fill=(56, 36, 43, 245))
+    dibujo.rectangle((42, 728, 1038, 756), fill=(56, 36, 43, 245))
+    combinada = Image.alpha_composite(imagen.convert("RGBA"), capa).convert("RGB")
+    imagen.paste(combinada)
+    lienzo = ImageDraw.Draw(imagen)
+    rotulo(lienzo, 74, 709, "arbol.py   ·   núcleo 3D", 26, ORO, mono=True)
+    filas = codigo_nucleo()
+    mono = fuente(22, mono=True)
+    for i, fila in enumerate(filas):
+        y = 784 + i * 44
+        x = 74
+        for parte, color in fila:
+            rotulo(lienzo, x, y, parte, 22, color, mono=True)
+            x += mono.getlength(parte)
+    lienzo.line((74, 1060, 1006, 1060), fill="#4B4146", width=2)
+    rotulo_centrado(lienzo, 540, 1078, "x′ = x·f/(f + z)     y′ = y·f/(f + z)",
+                    30, ORO, mono=True)
 
 
 @lru_cache
 def glifo(caracter, tamano):
     """Devuelve la máscara de un carácter centrado en una celda de tamaño en píxeles."""
+    tamano = max(6, tamano)
     mascara = Image.new("L", (tamano * 2, tamano * 2))
     ImageDraw.Draw(mascara).text((tamano, tamano), caracter, font=fuente(tamano, True),
                                 fill=255, anchor="mm")
     return mascara
 
 
-def estrella(imagen, x, y):
+def estrella(imagen, x, y, escala=1.0):
     """Dibuja una estrella dorada de caracteres con centro en x, y en píxeles."""
     lienzo = ImageDraw.Draw(imagen)
+    r_ext = 62 * escala
+    r_int = 25 * escala
     vertices = []
     for i in range(10):
         angulo = i * np.pi / 5 - np.pi / 2
-        radio = 62 if i % 2 == 0 else 25
+        radio = r_ext if i % 2 == 0 else r_int
         vertices.append((x + radio * np.cos(angulo), y + radio * np.sin(angulo)))
     mascara = Image.new("1", imagen.size)
     ImageDraw.Draw(mascara).polygon(vertices, fill=1)
-    for px in range(int(x) - 64, int(x) + 65, 10):
-        for py in range(int(y) - 64, int(y) + 65, 11):
+    margen = int(r_ext) + 4
+    paso_x = max(7, round(10 * escala))
+    paso_y = max(8, round(11 * escala))
+    tam_cruz = max(12, round(18 * escala))
+    for px in range(max(0, int(x) - margen), min(ANCHO, int(x) + margen + 1), paso_x):
+        for py in range(max(0, int(y) - margen), min(ALTO, int(y) + margen + 1), paso_y):
             if mascara.getpixel((px, py)):
-                rotulo(lienzo, px, py, "+", 18, "#FFE192", True)
+                rotulo(lienzo, px, py, "+", tam_cruz, "#FFE192", True)
 
 
-def dibujar_arbol(imagen, t, cantidad, centro, base, escala_x, escala_y):
+def dibujar_arbol(imagen, t, cantidad, centro, base, escala_x, escala_y,
+                  con_adornos=True, escala_glifo=1.0):
     """Rota a tiempo t en segundos y dibuja cantidad de puntos en sus coordenadas de pantalla.
 
     Centro y base están en píxeles y las escalas en píxeles por unidad del modelo.
-    Los puntos lejanos se dibujan primero. Los adornos comparten la posición de su punto.
+    Si con_adornos es False, dibuja solo el cono verde y el tronco sin luces.
     """
     rotados = COORDENADAS @ matriz_y(2 * np.pi * t / PERIODO).T
     planos, profundidad = proyectar(rotados)
@@ -140,21 +198,22 @@ def dibujar_arbol(imagen, t, cantidad, centro, base, escala_x, escala_y):
     colores = np.clip(profundidad[:, None] * np.array([69, 198, 122]), 0, 255)
     colores[len(PUNTOS):] = np.clip(
         profundidad[len(PUNTOS):, None] * np.array([155, 96, 63]), 0, 255)
-    colores[INDICES] = COLORES * ((0.20 + 0.80 * luminosidad) * profundidad[INDICES]
-                                  .clip(0.7, 1.0))[:, None]
-    colores = colores.astype(np.uint8)
     son_adornos = np.zeros(len(rotados), dtype=bool)
-    son_adornos[INDICES] = True
+    if con_adornos:
+        colores[INDICES] = COLORES * ((0.20 + 0.80 * luminosidad) * profundidad[INDICES]
+                                      .clip(0.7, 1.0))[:, None]
+        son_adornos[INDICES] = True
+    colores = colores.astype(np.uint8)
     for i in np.argsort(rotados[:, 2])[::-1]:
         if cantidad <= i < len(PUNTOS):
             continue
         px, py = posiciones[i]
         adorno = son_adornos[i]
-        tamano = round((27 if adorno else 20) * profundidad[i])
+        tamano = max(6, round((30 if adorno else 20) * profundidad[i] * escala_glifo))
         caracter = "✦" if adorno else "·+*"[i % 3]
         imagen.paste(tuple(colores[i]), (int(px) - tamano, int(py) - tamano),
                      glifo(caracter, tamano))
-    estrella(imagen, centro, base - 8 * escala_y)
+    estrella(imagen, centro, base - 8 * escala_y, escala=escala_glifo)
 
 
 def dibujar_nieve(lienzo, t):
@@ -177,69 +236,134 @@ def fondo():
     return Image.fromarray(pixeles.astype(np.uint8))
 
 
-def onda(d, x, y, ancho, amplitud):
-    """Dibuja el símbolo v6 (onda) en dorado: una senoide de ancho píxeles,
-    con centro vertical y y amplitud en píxeles."""
-    puntos = [(x + i, y + amplitud * np.sin(4 * np.pi * i / ancho))
-              for i in range(ancho + 1)]
-    d.line(puntos, fill=ORO, width=7)
+def _dibujar_referencia(imagen, lienzo, t):
+    """Dibuja la escena 2 (3–10 s) señalando 2400 puntos, 84 copos y la rotación θ."""
+    dibujar_arbol(imagen, t, len(PUNTOS), 540, 1520, 114, 128)
+    if t < 5.5:
+        rotulo_centrado(lienzo, 540, 236, "Geometría del cono", 46)
+        lienzo.rounded_rectangle((62, 314, 434, 422), radius=22, fill="#201B22",
+                                 outline=ORO, width=2)
+        rotulo(lienzo, 90, 330, "2400 puntos", 38, ORO)
+        rotulo(lienzo, 90, 380, "sobre la superficie", 23, MARFIL, peso="Regular")
+        lienzo.line((434, 392, 512, 850), fill=ORO, width=3)
+        lienzo.ellipse((503, 841, 521, 859), fill=ORO)
+    elif t < 7.8:
+        rotulo_centrado(lienzo, 540, 236, "Partículas ambientales", 46)
+        copos_xy = nieve(t, NIEVE) * (ANCHO, ALTO)
+        candidatos = [p for p in copos_xy if 460 < p[1] < 1300 and (p[0] < 320 or p[0] > 760)]
+        cx, cy = candidatos[0] if candidatos else copos_xy[0]
+        lienzo.rounded_rectangle((62, 314, 466, 422), radius=22, fill="#201B22",
+                                 outline=ORO, width=2)
+        rotulo(lienzo, 90, 330, "84 copos", 38, ORO)
+        rotulo(lienzo, 90, 380, "caída continua", 23, MARFIL, peso="Regular")
+        lienzo.line((466, 368, float(cx), float(cy)), fill=ORO, width=3)
+        lienzo.ellipse((cx - 10, cy - 10, cx + 10, cy + 10), outline=ORO, width=3)
+    else:
+        rotulo_centrado(lienzo, 540, 236, "Variable de estado: ángulo θ", 44)
+        lienzo.rounded_rectangle((62, 314, 512, 422), radius=22, fill="#201B22",
+                                 outline=ORO, width=2)
+        rotulo(lienzo, 90, 330, "1 vuelta en 15 s", 38, ORO)
+        rotulo(lienzo, 90, 380, "eje vertical Y", 23, MARFIL, peso="Regular")
+        lienzo.arc((270, 1465, 810, 1605), start=20, end=160, fill=ORO, width=4)
+        lienzo.polygon([(790, 1575), (816, 1558), (804, 1592)], fill=ORO)
+
+
+def _dibujar_cambio(imagen, lienzo, t):
+    """Dibuja la escena 3 (10–20 s): crecimiento punto a punto y proyección Ry(θ) en vivo."""
+    rotulo_centrado(lienzo, 540, 224, "Rotación + proyección en vivo", 44)
+    cantidad = max(1, min(len(PUNTOS), int((t - 10.0) / 5.0 * len(PUNTOS))))
+    dibujar_arbol(imagen, t, cantidad, 540, 1235, 102, 108)
+    lienzo.rounded_rectangle((54, 1348, 1026, 1656), radius=26, fill="#201B22",
+                             outline=VINO, width=3)
+    theta_deg = (t * 360.0 / PERIODO) % 360.0
+    rotulo(lienzo, 82, 1372, f"Ry(θ)    θ = {theta_deg:05.1f}°", 31, ORO, mono=True)
+    matriz = matriz_y(2 * np.pi * t / PERIODO)
+    for i, fila in enumerate(matriz):
+        rotulo(lienzo, 82, 1428 + i * 38,
+               "  ".join(f"{valor:+.2f}" for valor in fila), 25, MARFIL, mono=True)
+    rotulo(lienzo, 516, 1428, "x′ = x·f/(f + z)", 27, MARFIL, mono=True)
+    rotulo(lienzo, 516, 1470, "y′ = y·f/(f + z)", 27, MARFIL, mono=True)
+    punto = matriz @ PUNTOS[max(0, cantidad - 1) // 2]
+    (px, py), _ = proyectar(punto)
+    rotulo(lienzo, 516, 1518, f"f = {FOCAL:g}   P′ = ({px:+.2f}, {py:+.2f})",
+           23, ORO, mono=True)
+    rotulo(lienzo, 82, 1592, f"{cantidad} / {len(PUNTOS)} puntos", 29, ORO, mono=True)
+
+
+def _dibujar_contraste(imagen, lienzo, t):
+    """Dibuja la escena 5 (24–36 s): luces en 3 colores frente al árbol sin luces a misma escala."""
+    rotulo_centrado(lienzo, 540, 224, "Contraste a misma escala", 48)
+    rotulo_centrado(lienzo, 278, 336, "Sin luces", 34, GRIS)
+    rotulo_centrado(lienzo, 802, 336, "3 colores", 34, ORO)
+    lienzo.line((540, 336, 540, 1250), fill="#4B4146", width=2)
+    dibujar_arbol(imagen, t, len(PUNTOS), 278, 1175, 56, 64,
+                  con_adornos=False, escala_glifo=0.70)
+    dibujar_arbol(imagen, t, len(PUNTOS), 802, 1175, 56, 64,
+                  con_adornos=True, escala_glifo=0.70)
+    lienzo.rounded_rectangle((54, 1300, 1026, 1538), radius=26, fill="#201B22",
+                             outline=VINO, width=3)
+    rotulo_centrado(lienzo, 540, 1330, "b(t) = 0,5 + 0,5·sen(2πft + φᵢ)",
+                    36, ORO, mono=True)
+    rotulo_centrado(lienzo, 540, 1396, "f entre 0,5 y 2 Hz según el adorno",
+                    28, MARFIL, peso="Regular")
+    for idx, rgb in enumerate([(255, 30, 40), (255, 205, 40), (65, 145, 255)]):
+        nivel = 0.25 + 0.75 * float(brillo(t, 0.7 + idx * 0.5, idx * 2.1))
+        tono = tuple(int(c * nivel) for c in rgb)
+        cx = 440 + idx * 100
+        lienzo.ellipse((cx - 14, 1468, cx + 14, 1496), fill=tono, outline=MARFIL, width=1)
+
+
+def _dibujar_veredicto(imagen, lienzo, t):
+    """Dibuja la escena 6 (36–42 s): respuesta a la pregunta inicial y cifras medidas."""
+    rotulo_centrado(lienzo, 540, 218, "3D de verdad", 64, MARFIL)
+    rotulo_centrado(lienzo, 540, 300, "Rotación + proyección", 38, ORO)
+    dibujar_arbol(imagen, t, len(PUNTOS), 540, 1280, 100, 108)
+    lienzo.rounded_rectangle((54, 1372, 1026, 1612), radius=26, fill="#201B22",
+                             outline=ORO, width=2)
+    rotulo_centrado(lienzo, 540, 1402, f"{len(PUNTOS)} puntos · {COPOS} copos", 34, MARFIL)
+    rotulo_centrado(lienzo, 540, 1464, f"1 vuelta en {PERIODO:g} s · 3 colores", 34, ORO)
+    rotulo_centrado(lienzo, 540, 1528, "35 líneas · sin imágenes · solo matemáticas",
+                    28, MARFIL, peso="Regular")
+
+
+def _dibujar_tarjeta_final():
+    """Dibuja la escena 7 (42–45 s): tarjeta única en vino #80001E con logo v2 y CTA."""
+    imagen = Image.new("RGB", (ANCHO, ALTO), VINO)
+    lienzo = ImageDraw.Draw(imagen)
+    lienzo.rounded_rectangle((52, 260, 1028, 1540), radius=46, fill=VINO,
+                             outline=ORO, width=4)
+    marca = logo_v2(220)
+    imagen.paste(marca, ((ANCHO - marca.width) // 2, 360), marca)
+    rotulo_centrado(lienzo, 540, 680, "¡Suscríbete!", 68, ORO)
+    rotulo_centrado(lienzo, 540, 860, "Ciencia y tecnología", 66, BLANCO)
+    rotulo_centrado(lienzo, 540, 956, "sin humo", 72, BLANCO)
+    rotulo_centrado(lienzo, 540, 1180, "@reoxlab", 52, ORO)
+    return imagen
 
 
 def fotograma(t):
-    """Devuelve un fotograma RGB de 1080 × 1920 para t en segundos."""
+    """Devuelve un fotograma RGB de 1080 × 1920 para t en segundos según el esqueleto maestro."""
+    if t >= 42:
+        return _dibujar_tarjeta_final()
     imagen = fondo().copy()
     lienzo = ImageDraw.Draw(imagen)
     dibujar_nieve(lienzo, t)
-    if t >= 41:
-        lienzo.rounded_rectangle((56, 405, 1024, 1480), radius=46, fill=VINO,
-                                 outline=ORO, width=3)
-        onda(lienzo, 390, 670, 300, 61)
-        for y, texto, tamano, color in [(912, "Ciencia y tecnología", 70, MARFIL),
-                                        (1010, "sin humo", 80, MARFIL),
-                                        (1220, "Suscríbete · @reoxlab", 42, ORO)]:
-            letra = fuente(tamano)
-            rotulo(lienzo, (ANCHO - letra.getlength(texto)) / 2, y, texto, tamano, color)
-        return imagen
-    rotulo(lienzo, 66, 154, "REOX LAB   /   NAVIDAD", 31, ORO, True)
-    if 3.2 <= t < 11:
-        rotulo(lienzo, 65, 256, "Del texto al espacio", 68)
-        editor(lienzo, t)
-        return imagen
-    if t < 3.2:
-        rotulo(lienzo, 64, 242, "Un árbol de Navidad,", 66)
-        rotulo(lienzo, 64, 331, "hecho de matemáticas", 62)
-        rotulo(lienzo, 66, 438, "35 líneas. Sin imágenes. Solo matemáticas.", 34, ORO)
-        dibujar_arbol(imagen, t, len(PUNTOS), 540, 1580, 112, 125)
+    cabecera(imagen, lienzo)
+    if t < 3:
+        rotulo_centrado(lienzo, 540, 260, "¿Un árbol de Navidad, hecho de matemáticas?", 36, MARFIL)
+        dibujar_arbol(imagen, t, len(PUNTOS), 540, 1510, 114, 128)
+    elif t < 10:
+        _dibujar_referencia(imagen, lienzo, t)
+    elif t < 20:
+        _dibujar_cambio(imagen, lienzo, t)
     elif t < 24:
-        cantidad = min(len(PUNTOS), int((t - 11) / 3.5 * len(PUNTOS)))
-        dibujar_arbol(imagen, t - 11, cantidad, 540, 1295, 119, 125)
-        lienzo.rounded_rectangle((54, 1440, 1026, 1764), radius=26, fill="#201B22",
-                                 outline=VINO, width=3)
-        rotulo(lienzo, 80, 1466, f"Ry(θ)    θ = {((t - 11) * 24) % 360:05.1f}°", 32, ORO, True)
-        matriz = matriz_y(2 * np.pi * (t - 11) / PERIODO)
-        for i, fila in enumerate(matriz):
-            rotulo(lienzo, 82, 1528 + i * 37,
-                   "  ".join(f"{valor:+.2f}" for valor in fila), 26, MARFIL, True)
-        rotulo(lienzo, 510, 1545, "x′ = x·f/(f + z)", 28, MARFIL, True)
-        rotulo(lienzo, 510, 1584, "y′ = y·f/(f + z)", 28, MARFIL, True)
-        punto = matriz @ PUNTOS[max(0, cantidad - 1) // 2]
-        (px, py), _ = proyectar(punto)
-        rotulo(lienzo, 510, 1626, f"f = {FOCAL:g}   P′ = ({px:+.2f}, {py:+.2f})",
-               24, ORO, True)
-        rotulo(lienzo, 80, 1693, f"{cantidad} puntos   ·   {COPOS} copos", 31, ORO, True)
-    elif t < 34:
-        rotulo(lienzo, 65, 247, "Luces en tres colores", 61)
-        dibujar_arbol(imagen, t - 11, len(PUNTOS), 540, 1455, 136, 130)
-        lienzo.rounded_rectangle((54, 1610, 1026, 1770), radius=26, fill="#201B22")
-        rotulo(lienzo, 78, 1643, "b(t) = 0,5 + 0,5 sen(2πft + φᵢ)", 39, ORO, True)
-        rotulo(lienzo, 80, 1705, "f entre 0,5 y 2 Hz según el adorno", 27)
+        rotulo_centrado(lienzo, 540, 224, "Núcleo matemático real", 46, MARFIL)
+        dibujar_arbol(imagen, t, len(PUNTOS), 540, 1490, 112, 124)
+        panel_nucleo_tecnico(imagen)
+    elif t < 36:
+        _dibujar_contraste(imagen, lienzo, t)
     else:
-        rotulo(lienzo, 64, 238, "3D de verdad", 82)
-        rotulo(lienzo, 67, 345, "Rotación + proyección", 44, ORO)
-        dibujar_arbol(imagen, t - 11, len(PUNTOS), 540, 1465, 115, 123)
-        rotulo(lienzo, 67, 1620, f"{len(PUNTOS)} puntos · {COPOS} copos", 44)
-        rotulo(lienzo, 67, 1690, f"1 vuelta en {PERIODO:g} s · 3 colores", 39, ORO)
-    rotulo(lienzo, 66, 1810, "Simulado con Python", 27, GRIS, True)
+        _dibujar_veredicto(imagen, lienzo, t)
     return imagen
 
 
@@ -278,7 +402,8 @@ def ensamblar(salida):
                    "-s", f"{ANCHO}x{ALTO}", "-r", str(FPS), "-i", "pipe:0",
                    "-i", str(musica), "-c:v", "libx264", "-preset", "veryfast",
                    "-crf", "18", "-threads", "6", "-pix_fmt", "yuv420p",
-                   "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(temporal)]
+                   "-c:a", "aac", "-b:a", "128k", "-shortest",
+                   "-movflags", "+faststart", str(temporal)]
         with subprocess.Popen(comando, stdin=subprocess.PIPE) as proceso:
             for n in range(FPS * DURACION):
                 proceso.stdin.write(fotograma(n / FPS).tobytes())
