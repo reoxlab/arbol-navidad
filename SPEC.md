@@ -8,7 +8,7 @@ el esqueleto maestro (guía de marca §2.3, decisión de Francisco
 3,2 a 11 s — código largo AL INICIO, no como fragmento breve a
 mitad del vídeo —; el gancho no lleva pregunta («Un árbol de
 Navidad, hecho de matemáticas» es una afirmación); el editor
-muestra «El truco del reel de @pycodeai» (mención al autor
+muestra «El truco» (mención al autor
 original); y la tarjeta vino empieza en t=41 s (4 s, no 3 s).
 La matemática y los números medidos NO cambian.
 El texto de publicación se conserva tal cual.
@@ -84,7 +84,7 @@ música; zonas seguras libres.
 
 - El editor con el código de 3,2 a 11 s (ahora solo el fragmento
   fijo de 20–24 s).
-- La línea «El truco del reel de @pycodeai» (y cualquier mención
+- La línea «El truco» (y cualquier mención
   al autor original en pantalla).
 - La tarjeta vino desde t=41 s (ahora solo 42–45 s).
 
@@ -94,8 +94,8 @@ Reutilizar `render.py` adaptando duraciones y escenas al esqueleto
 de arriba (la geometría no cambia). Añadir/actualizar tests:
 duración 45,0 s; 1080×1920; 30 fps; pista de audio presente;
 primer fotograma con simulación en movimiento (no editor);
-tarjeta final solo en los últimos 3 s; sin texto «@pycodeai» ni
-«reel de» en ningún fotograma.
+tarjeta final solo en los últimos 3 s; sin texto «el autor original» ni
+en ningún fotograma.
 
 ## Verificación antes de entregar
 

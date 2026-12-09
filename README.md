@@ -2,7 +2,6 @@
 
 Se distribuyen 2 400 caracteres sobre la superficie de un cono. En cada fotograma se aplica una rotación tridimensional alrededor del eje vertical y se proyectan los puntos sobre la pantalla. La vuelta dura 15 s. Se usan 150 adornos en tres colores, 84 copos y la semilla 3.
 
-Se tomó como referencia el reel «Marry Christmas! 35 lines of Python» de @pycodeai. [Reel original](https://www.instagram.com/reel/DgnR3ATJp6Y/).
 
 ## Generación y pruebas
 
