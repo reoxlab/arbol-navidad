@@ -94,8 +94,7 @@ Reutilizar `render.py` adaptando duraciones y escenas al esqueleto
 de arriba (la geometría no cambia). Añadir/actualizar tests:
 duración 45,0 s; 1080×1920; 30 fps; pista de audio presente;
 primer fotograma con simulación en movimiento (no editor);
-tarjeta final solo en los últimos 3 s; sin texto «el autor original» ni
-en ningún fotograma.
+tarjeta final solo en los últimos 3 s; sin texto del autor original en ningún fotograma.
 
 ## Verificación antes de entregar
 
